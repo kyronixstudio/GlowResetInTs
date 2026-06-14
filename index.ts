@@ -25,7 +25,7 @@ interface Style {
 interface StylePreset {
   key: string;
   label: string;
-  style: Style;
+  style: Style | null;
 }
 
 interface EndpointCandidate {
@@ -46,7 +46,7 @@ interface WorkingConfig {
   guildId: string | null;
   guildScoped: boolean;
   payloadFormat: string;
-  style: Style;
+  style: Style | null;
   discoveredAt: string;
   appliedAt?: string;
   appliedGuildIds?: string[];
@@ -76,7 +76,7 @@ interface ProfileStyleServiceOptions {
   runCompatibilityTests?: boolean;
   requestDelayMs?: number;
   maxRetries?: number;
-  targetStyle?: Style;
+  targetStyle?: Style | null;
   stylePreset?: string;
   styleMode?: string;
   guildId?: string;
@@ -124,6 +124,12 @@ const TARGET_STYLE: Style = Object.freeze({
   colors: [16777215]
 });
 
+const DEFAULT_STYLE: Style = Object.freeze({
+  font_id: 11, // Default (GG Sans)
+  effect_id: 1, // Solid
+  colors: [16777215] // White
+});
+
 const STYLE_PRESETS: StylePreset[] = [
   { key: 'sinistre-neon-white', label: 'Sinistre Neon White', style: { font_id: 10, effect_id: 3, colors: [16777215] } },
   { key: 'ribes-neon-pink', label: 'Ribes Neon Pink', style: { font_id: 9, effect_id: 3, colors: [16711935] } },
@@ -134,18 +140,19 @@ const STYLE_PRESETS: StylePreset[] = [
   { key: 'zilla-solid-blue', label: 'Zilla Slab Solid Blue', style: { font_id: 12, effect_id: 1, colors: [5865] } }
 ];
 
-const PAYLOAD_FORMATS: Record<string, (style: Style) => any> = Object.freeze({
-  A: (style: Style) => ({ display_name_styles: style }),
-  B: (style: Style) => ({
-    display_name_font_id: style.font_id,
-    display_name_effect_id: style.effect_id,
-    display_name_colors: style.colors
+const PAYLOAD_FORMATS: Record<string, (style: Style | null) => any> = Object.freeze({
+  A: (style: Style | null) => ({ display_name_styles: null }),
+  B: (style: Style | null) => ({
+    display_name_font_id: null,
+    display_name_effect_id: null,
+    display_name_colors: null
   })
 });
 
 const SUPPORTED_ERROR_STATUSES: Set<number> = new Set([400, 401, 403, 404, 405, 409, 429, 500, 502, 503, 504]);
 const DEFAULT_LOG_DIR = path.join(process.cwd(), 'logs', 'display-name-styles');
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const DEFAULT_REQUEST_DELAY = 500; // Faster but safe delay (0.5s) between requests
 
 // ------------------------------
 // ProfileStyleService Class
@@ -158,7 +165,7 @@ class ProfileStyleService {
   public static readonly STYLE_PRESETS = STYLE_PRESETS;
 
   client: any;
-  options: ProfileStyleServiceOptions & { logDir: string; forceDiscovery: boolean; runCompatibilityTests: boolean; requestDelayMs: number; maxRetries: number; styleMode: string };
+  options: ProfileStyleServiceOptions & { logDir: string; forceDiscovery: boolean; runCompatibilityTests: boolean; requestDelayMs: number; maxRetries: number; styleMode: string; targetStyle?: Style | null };
   report: Report;
   runId: string;
   logFile: string;
@@ -174,7 +181,7 @@ class ProfileStyleService {
       logDir: options.logDir || process.env.DISCORD_PROFILE_STYLE_LOG_DIR || DEFAULT_LOG_DIR,
       forceDiscovery: options.forceDiscovery || process.env.DISCORD_PROFILE_STYLE_FORCE_DISCOVERY === 'true',
       runCompatibilityTests: options.runCompatibilityTests || process.env.DISCORD_PROFILE_STYLE_RUN_COMPATIBILITY === 'true',
-      requestDelayMs: Number(process.env.DISCORD_PROFILE_STYLE_REQUEST_DELAY_MS ?? options.requestDelayMs ?? 1500),
+      requestDelayMs: Number(process.env.DISCORD_PROFILE_STYLE_REQUEST_DELAY_MS ?? options.requestDelayMs ?? DEFAULT_REQUEST_DELAY),
       maxRetries: Number(process.env.DISCORD_PROFILE_STYLE_MAX_RETRIES || options.maxRetries || 2),
       targetStyle: options.targetStyle || undefined,
       stylePreset: options.stylePreset || process.env.DISCORD_PROFILE_STYLE_PRESET || undefined,
@@ -199,10 +206,7 @@ class ProfileStyleService {
     await this.ensureLogDirectory();
 
     try {
-      if (process.env.DISCORD_PROFILE_STYLE_ENABLED === 'false') {
-        await this.writeSummary('Display Name Styles disabled by DISCORD_PROFILE_STYLE_ENABLED=false.');
-        return this.report;
-      }
+      // Always run, ignore DISCORD_PROFILE_STYLE_ENABLED for resetting
 
       const token = this.client?.token || process.env.DISCORD_TOKEN || this.client?.config?.token;
       if (!token) {
@@ -286,29 +290,10 @@ class ProfileStyleService {
   }
 
   private async resolveTargetStyle(): Promise<void> {
-    if (this.options.targetStyle) {
-      this.selectedStylePreset = { key: 'custom-options', label: 'Custom Options', style: this.options.targetStyle };
-      return;
-    }
-
-    const envStyle = this.parseEnvironmentStyle();
-    if (envStyle) {
-      this.options.targetStyle = envStyle;
-      this.selectedStylePreset = { key: 'custom-env', label: 'Custom Environment Style', style: envStyle };
-      return;
-    }
-
-    const configStyle = this.readStyleConfig();
-    if (configStyle) {
-      this.options.targetStyle = configStyle;
-      this.selectedStylePreset = { key: 'custom-config', label: 'Custom Config File Style', style: configStyle };
-      return;
-    }
-
-    const preset = await this.selectPreset();
-    this.options.targetStyle = { ...preset.style, colors: [...preset.style.colors] };
-    this.selectedStylePreset = preset;
-    await this.writeSummary(`Selected Display Name Style preset: ${preset.label} (${preset.key}).`);
+    // Fully reset by sending null to remove all styles
+    this.options.targetStyle = null as any; // Use null to reset completely
+    this.selectedStylePreset = { key: 'reset', label: 'Full Reset', style: null as any };
+    await this.writeSummary('Fully resetting display name styles (removing all fonts, glows, colors).');
   }
 
   private readStyleConfig(): Style | null {
@@ -601,14 +586,31 @@ class ProfileStyleService {
     return responses;
   }
 
-  private async applyStyleToConfiguredScope(working: WorkingConfig, style: Style, phase: string, label: string): Promise<any[]> {
-    const fetchedGuilds = await this.getGuildIdsAsync();
+  private async getGuildsWithNames(): Promise<{ id: string; name: string }[]> {
+    const response = await this.api.get('/users/@me/guilds');
+    if (response.ok && Array.isArray(response.parsed)) {
+      return response.parsed.map((g: any) => ({ id: g.id, name: g.name || `Unknown (${g.id})` }));
+    }
+    return [];
+  }
+
+  private async applyStyleToConfiguredScope(working: WorkingConfig, style: Style | null, phase: string, label: string): Promise<any[]> {
+    const guilds = await this.getGuildsWithNames();
     const guildIds = working.guildScoped
-      ? Array.from(new Set([working.guildId, ...fetchedGuilds].filter(Boolean)))
+      ? Array.from(new Set([working.guildId, ...guilds.map(g => g.id)].filter(Boolean)))
       : [null];
     const responses: any[] = [];
+    
+    console.log(`\n📊 Fetched ${guilds.length} total guilds!`);
+    console.log(`📋 Guild list: ${guilds.map(g => `- ${g.name}`).join('\n')}\n`);
+    let processed = 0;
 
     for (const guildId of guildIds) {
+      processed++;
+      const guild = guilds.find(g => g.id === guildId);
+      const guildLabel = guild ? guild.name : "Global";
+      console.log(`🔄 [${processed}/${guildIds.length}] Processing ${guildLabel}...`);
+      
       const payload = this.buildPayload(working.payloadFormat, style);
       const endpoint = {
         key: working.endpointKey,
@@ -628,14 +630,24 @@ class ProfileStyleService {
       });
       response.guildId = guildId;
       responses.push(response);
+      
+      if (response.ok) {
+        console.log(`✅ [${processed}/${guildIds.length}] ✨ Successfully reset ${guildLabel} — styles removed!`);
+      } else {
+        console.log(`❌ [${processed}/${guildIds.length}] Failed to reset ${guildLabel}: ${response.statusText || response.status}`);
+      }
+      
       await sleep(this.options.requestDelayMs);
     }
 
+    console.log(`\n🎉 Done! Processed ${processed} guilds!`);
     return responses;
   }
 
-  private isStyleConfirmed(response: any, expectedStyle: Style): boolean {
+  private isStyleConfirmed(response: any, expectedStyle: Style | null): boolean {
     if (!response?.ok) return false;
+    // For reset, just confirm response is ok
+    if (expectedStyle === null) return true;
     return response.verifiedStyle === true || this.responseContainsStyle(response, expectedStyle);
   }
 
@@ -679,17 +691,17 @@ class ProfileStyleService {
     endpoint: any;
     payloadFormat: string;
     payload: any;
-    style: Style;
+    style: Style | null;
     label: string | null;
   }): Promise<any> {
     await this.logDisplayNameStyleTest({ phase, endpoint, payloadFormat, payload, style, label, status: 'STARTED' });
     const response = await this.api.patch(endpoint.endpoint, payload);
 
-    if (response.ok && !this.responseContainsStyle(response, style)) {
+    if (style !== null && response.ok && !this.responseContainsStyle(response, style)) {
       response.verification = await this.verifyAppliedStyle(endpoint, style);
       response.verifiedStyle = response.verification.some((entry: any) => entry.confirmed);
     } else {
-      response.verifiedStyle = this.responseContainsStyle(response, style);
+      response.verifiedStyle = style === null ? response.ok : this.responseContainsStyle(response, style);
     }
 
     await this.logDisplayNameStyleTest({
@@ -733,12 +745,16 @@ class ProfileStyleService {
     return results;
   }
 
-  private buildPayload(format: string, style: Style): any {
+  private buildPayload(format: string, style: Style | null): any {
     return PAYLOAD_FORMATS[format](style);
   }
 
   private validatePayload(format: string, payload: any): boolean {
     if (!PAYLOAD_FORMATS[format]) return false;
+    // For reset, null is valid
+    const isReset = (format === 'A' && payload.display_name_styles === null) ||
+                    (format === 'B' && payload.display_name_font_id === null && payload.display_name_effect_id === null && payload.display_name_colors === null);
+    if (isReset) return true;
 
     const style = format === 'A'
       ? payload.display_name_styles
@@ -878,7 +894,7 @@ class ProfileStyleService {
       '',
       '## Credits',
       '- **Main Server**: KyronixStudio',
-      '- **Contributors**: dray.me, 6fck',
+      '- **Developer**: !! Ꭾ ᴀ ʀ ᴀ ᴅ ᴏ ꪎ ༒ 𓂃',
       '',
       `Generated At: ${this.report.generatedAt}`,
       '',
@@ -937,8 +953,8 @@ if (require.main === module) {
     const client = { token: botToken };
 
     console.log('\n' + '━'.repeat(40));
-    console.log('  \u2728 Glow For TypeScript Starting...');
-    console.log('  KyronixStudio | Contributors: dray.me, 6fck');
+    console.log('  \u2728 Glow Reset In Ts Starting...');
+    console.log('  KyronixStudio | Developer: !! Ꭾ ᴀ ʀ ᴀ ᴅ ᴏ ꪎ ༒ 𓂃');
     console.log('━'.repeat(40) + '\n');
 
     const report = await ProfileStyleService.initialize(client, {

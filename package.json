@@ -1,7 +1,11 @@
 {
-  "name": "glow-style-ts",
+  "name": "glow-reset-ts",
   "version": "1.0.0",
-  "description": "Discord Display Name Styles (TypeScript)",
+  "description": "Discord Display Name Reset (TypeScript)",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kyronixstudio/GlowResetInTs"
+  },
   "scripts": {
     "start": "npx ts-node index.ts",
     "dev": "npx ts-node index.ts"
