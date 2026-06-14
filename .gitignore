@@ -1,0 +1,28 @@
+# ---- Node / TypeScript ----
+node_modules/
+dist/
+.cache/
+*.tsbuildinfo
+
+# ---- Environment ----
+.env
+.env.local
+.env.*.local
+
+# ---- Logs ----
+logs/
+*.log
+*.jsonl
+
+# ---- OS Files ----
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+*.sw?
+
+# ---- IDE / Editor ----
+.idea/
+.vscode/
+*.suo
