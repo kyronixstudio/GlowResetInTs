@@ -64,7 +64,7 @@ See the [LICENSE](LICENSE) file for full details.
 |------|------|
 | Main Server | **KyronixStudio** |
 | Developer | **[!! Ꭾ ᴀ ʀ ᴀ ᴅ ᴏ ꪎ ༒ 𓂃](https://discord.com/users/1243921122400145423)** |
-
+| Developer | **[Dray](https://discord.com/users/1105408192537698334)** |
 ---
 
 Made with ❤️ by KyronixStudio
